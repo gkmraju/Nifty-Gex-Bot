@@ -27,11 +27,18 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# --- DUAL MODE CREDENTIALS IMPORT ---
 try:
-    # UPDATED: We only import the STATIC keys. We do NOT import ACCESS_TOKEN.
-    from dhan_credentials import CLIENT_ID, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
-except ImportError:
-    st.error("Config Error: Check 'dhan_credentials.py'")
+    # 1. Try fetching from Streamlit Cloud Secrets (Production)
+    if hasattr(st, 'secrets') and 'CLIENT_ID' in st.secrets:
+        CLIENT_ID = st.secrets['CLIENT_ID']
+        TELEGRAM_BOT_TOKEN = st.secrets['TELEGRAM_BOT_TOKEN']
+        TELEGRAM_CHAT_ID = st.secrets['TELEGRAM_CHAT_ID']
+    # 2. Fallback to Local File (Development on Laptop)
+    else:
+        from dhan_credentials import CLIENT_ID, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+except (ImportError, FileNotFoundError):
+    st.error("Config Error: Credentials not found in st.secrets or dhan_credentials.py")
     st.stop()
 
 SCIP_CODE = 13  # Nifty 50
@@ -43,7 +50,7 @@ CHART_INTERVAL = 180
 BREACH_BUFFER = 0.0003 # 0.03% Buffer
 
 # ==========================================
-# 2. SESSION & LOGIN LOGIC (NEW)
+# 2. SESSION & LOGIN LOGIC
 # ==========================================
 if 'dhan_connected' not in st.session_state:
     
@@ -99,6 +106,7 @@ def send_telegram_text(message):
 
 def send_telegram_chart(fig, caption):
     try:
+        # Removed engine="kaleido" to fix warning
         img_bytes = fig.to_image(format="png", width=1000, height=600, scale=2)
         url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
         files = {'photo': ('chart.png', img_bytes, 'image/png')}
@@ -371,4 +379,4 @@ while not stop:
         else: st.caption("Building Momentum History...")
 
     status.success(f"System Active | Last Scan: {datetime.datetime.now().strftime('%H:%M:%S')}")
-    time.sleep(10)
+    time.sleep(1)
