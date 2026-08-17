@@ -1,14 +1,13 @@
 import time
 import datetime
 import pandas as pd
-import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 import requests
-import io 
-from scipy.stats import norm
 from dhanhq import dhanhq
+
+from nifty_gex.calculations import analyze_option_chain
 
 # ==========================================
 # 1. SETUP & CONFIGURATION
@@ -196,21 +195,6 @@ def get_strategic_expiries(dhan_client):
         return final
     except: return []
 
-def calculate_gamma(S, K, T, r, sigma):
-    if T <= 0.00001 or S <= 0 or sigma <= 0: return 0
-    d1 = (np.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
-    return norm.pdf(d1) / (S * sigma * np.sqrt(T))
-
-def get_hvl(df, spot):
-    try:
-        df['sign'] = np.sign(df['Cum_GEX'])
-        flip = df[df['sign'].diff().ne(0) & df['sign'].diff().notna()]
-        if not flip.empty:
-            c = flip['Strike']
-            return c.iloc[(c - spot).abs().argsort()[:1]].values[0]
-    except: pass
-    return spot
-
 def fetch_data(expiry_date, client):
     try:
         resp = client.option_chain(under_security_id=SCIP_CODE, under_exchange_segment="IDX_I", expiry=expiry_date)
@@ -233,31 +217,15 @@ def fetch_data(expiry_date, client):
         else: dynamic_iv = ASSUMED_IV
         dt_obj = datetime.datetime.strptime(expiry_date, "%Y-%m-%d").replace(hour=15, minute=30)
         T = max((dt_obj - datetime.datetime.now()).total_seconds() / 31557600, 0.00001)
-        rows = []
-        for k_str, dt in chain.items():
-            try:
-                K = float(k_str)
-                if abs(K - spot) > (spot * 0.08): continue 
-                ce, pe = dt.get('ce', {}), dt.get('pe', {})
-                c_iv, p_iv = ce.get('implied_volatility', 0), pe.get('implied_volatility', 0)
-                final_c = c_iv if c_iv > 0 else dynamic_iv
-                final_p = p_iv if p_iv > 0 else dynamic_iv
-                final_c = final_c/100 if final_c > 1 else final_c
-                final_p = final_p/100 if final_p > 1 else final_p
-                gc = calculate_gamma(spot, K, T, RISK_FREE_RATE, final_c)
-                gp = calculate_gamma(spot, K, T, RISK_FREE_RATE, final_p)
-                c_gex = (gc * ce.get('oi',0) * spot) / 1e6
-                p_gex = (gp * pe.get('oi',0) * spot) / 1e6 * -1
-                rows.append({'Strike': K, 'Net_GEX': c_gex + p_gex})
-            except: continue
-        df = pd.DataFrame(rows)
+        df, res, sup, hvl, net_gex, absolute_gex = analyze_option_chain(
+            chain=chain,
+            spot=spot,
+            time_to_expiry=T,
+            risk_free_rate=RISK_FREE_RATE,
+            fallback_iv=dynamic_iv,
+        )
         if not df.empty:
-            df = df.sort_values('Strike')
-            df['Cum_GEX'] = df['Net_GEX'].cumsum()
-            res = df.loc[df['Net_GEX'].idxmax()]['Strike']
-            sup = df.loc[df['Net_GEX'].idxmin()]['Strike']
-            hvl = get_hvl(df, spot)
-            return df, spot, res, sup, hvl, df['Net_GEX'].sum(), df['Net_GEX'].abs().sum(), 200
+            return df, spot, res, sup, hvl, net_gex, absolute_gex, 200
         return pd.DataFrame(), spot, 0, 0, 0, 0, 0, 200
     except: return None, 0, 0, 0, 0, 0, 0, 500
 
